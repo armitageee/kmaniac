@@ -1,0 +1,7 @@
+/kmaniac
+/dist/
+*.test
+coverage.out
+kmaniac-*.txt
+testdata/simulation/keytabs/
+testdata/simulation/scram-password.txt

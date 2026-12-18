@@ -1,0 +1,90 @@
+name: release-bump
+
+# Manual release button: Actions -> release-bump -> Run workflow -> patch/minor/major.
+# Computes the next semver tag from the latest v* tag (v0.0.0 if none exist yet),
+# pushes it and starts release.yml for it. A tag pushed with GITHUB_TOKEN does
+# not trigger the tag-push event, so release.yml is dispatched explicitly.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version part to bump
+        required: true
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+        default: patch
+      skip_ci_check:
+        description: Tag even if the test workflow on this commit is not green
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: release-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Require green test workflow on this commit
+        if: ${{ !inputs.skip_ci_check }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          result=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${GITHUB_SHA}&event=push&per_page=100" \
+            --jq '[.workflow_runs[] | select(.name == "test")] | .[0] | "\(.status)/\(.conclusion)"')
+          case "$result" in
+            "completed/success") echo "test on ${GITHUB_SHA}: green" ;;
+            "") echo "::error::no test run found for ${GITHUB_SHA}; wait for CI or use skip_ci_check"; exit 1 ;;
+            *) echo "::error::test on ${GITHUB_SHA} is '$result', not completed/success; wait for CI or use skip_ci_check"; exit 1 ;;
+          esac
+
+      - name: Compute and push the next tag
+        id: tag
+        run: |
+          set -euo pipefail
+          latest=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1)
+          latest=${latest:-v0.0.0}
+          IFS='.' read -r major minor patch <<< "${latest#v}"
+          case "${{ inputs.bump }}" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+          esac
+          next="v${major}.${minor}.${patch}"
+          if git rev-parse -q --verify "refs/tags/${next}" >/dev/null; then
+            echo "::error::tag ${next} already exists"
+            exit 1
+          fi
+          git tag "$next"
+          git push origin "$next"
+          echo "next=${next}" >> "$GITHUB_OUTPUT"
+          echo "Bumped ${latest} -> ${next} (${{ inputs.bump }})"
+
+      - name: Start release.yml for the new tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run release.yml --ref "${{ steps.tag.outputs.next }}"
+
+      - name: Summary
+        run: |
+          {
+            echo "### Release ${{ steps.tag.outputs.next }}"
+            echo ""
+            echo "- Tag pushed: [\`${{ steps.tag.outputs.next }}\`](https://github.com/${GITHUB_REPOSITORY}/releases/tag/${{ steps.tag.outputs.next }})"
+            echo "- release.yml dispatched on the tag: https://github.com/${GITHUB_REPOSITORY}/actions/workflows/release.yml"
+          } >> "$GITHUB_STEP_SUMMARY"

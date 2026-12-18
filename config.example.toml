@@ -1,0 +1,38 @@
+default_context = "local"
+
+[contexts.local]
+brokers = ["localhost:9092"]
+client_id = "kmaniac"
+
+[contexts.local.auth]
+type = "none"
+
+[contexts.local.schema_registry]
+url = "http://localhost:8081"
+
+[contexts.secure]
+brokers = ["kafka-01.example.com:9093"]
+
+[contexts.secure.auth]
+type = "kerberos"
+principal = "kmaniac@EXAMPLE.COM"
+service_name = "kafka"
+krb5_conf = "/etc/krb5.conf"
+keytab = "/etc/security/keytabs/kmaniac.keytab"
+
+[contexts.secure.tls]
+enabled = true
+ca_file = "/etc/kmaniac/ca.pem"
+
+[contexts.secure.schema_registry]
+url = "https://schema-registry.example.com"
+username = "kmaniac"
+password_env = "KMANIAC_SR_PASSWORD"
+
+[contexts.secure.custom_decoders.envelope]
+command = ["/usr/local/bin/kmaniac-envelope-decoder"]
+timeout_seconds = 2
+
+[contexts.secure.decoder_bindings.orders]
+key = "json"
+value = "envelope"

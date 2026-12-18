@@ -1,0 +1,39 @@
+name: release
+
+# Tag vX.Y.Z -> GitHub Release with archives for linux/amd64 and darwin/arm64.
+# workflow_dispatch is how release-bump.yml starts this workflow: a tag pushed
+# with GITHUB_TOKEN does not fire the tag-push event.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  goreleaser:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a tag ref
+        if: ${{ github.ref_type != 'tag' }}
+        run: |
+          echo "::error::release must run on a tag: push a v* tag or dispatch on a tag ref (or use release-bump)."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

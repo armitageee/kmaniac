@@ -1,0 +1,30 @@
+default_context = "plain"
+
+[contexts.plain]
+brokers = ["localhost:19092"]
+client_id = "kmaniac-sim-plain"
+
+[contexts.plain.auth]
+type = "none"
+
+[contexts.scram]
+brokers = ["localhost:19093"]
+client_id = "kmaniac-sim-scram"
+
+[contexts.scram.auth]
+type = "scram"
+username = "simulator"
+mechanism = "SCRAM-SHA-512"
+password_file = "testdata/simulation/scram-password.txt"
+
+[contexts.kerberos]
+brokers = ["localhost:19094"]
+client_id = "kmaniac-sim-kerberos"
+
+[contexts.kerberos.auth]
+type = "kerberos"
+principal = "kmaniac/ci@EXAMPLE.TEST"
+service_name = "kafka"
+keytab = "testdata/simulation/keytabs/kmaniac.keytab"
+krb5_conf = "testdata/simulation/krb5.host.conf"
+disable_pafx_fast = true
