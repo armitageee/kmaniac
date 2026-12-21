@@ -43,6 +43,10 @@ test-gssapi-e2e:
 sim-up:
     ./scripts/simulate.sh up
 
+# Create mock ACLs (idempotent; plain cluster has an authorizer, others are skipped)
+sim-acls:
+    ./scripts/simulate.sh acls
+
 # Produce sample messages to all simulation clusters
 sim-produce:
     ./scripts/simulate.sh produce

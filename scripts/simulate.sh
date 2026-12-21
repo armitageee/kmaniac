@@ -45,6 +45,7 @@ Usage: ./scripts/simulate.sh <command>
 
   up       Start plain, SCRAM and Kerberos clusters, create the SCRAM user and seed topics
   seed     Create simulation topics in all clusters
+  acls     Create mock ACLs (idempotent; plain cluster has an authorizer, others are skipped)
   produce  Send JSON, plain text, YAML, XML and binary messages (pass -interval/-count/-context)
   verify   Read the first message from every simulation topic in every cluster
   probe    Run kmaniac probe against plain, scram and kerberos
@@ -60,6 +61,7 @@ shift || true
 case "$command" in
   up) up ;;
   seed) go run ./cmd/kmaniac-sim -config "$CONFIG" -mode seed "$@" ;;
+  acls) go run ./cmd/kmaniac-sim -config "$CONFIG" -mode acls "$@" ;;
   produce) go run ./cmd/kmaniac-sim -config "$CONFIG" -mode produce "$@" ;;
   verify) go run ./cmd/kmaniac-sim -config "$CONFIG" -mode verify "$@" ;;
   probe)

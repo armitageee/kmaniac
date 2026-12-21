@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -63,6 +64,8 @@ func run() error {
 	switch *mode {
 	case "seed":
 		return seed(cfg, names)
+	case "acls":
+		return acls(cfg, names)
 	case "produce":
 		return produce(cfg, names, *interval, *count)
 	case "verify":
@@ -104,6 +107,94 @@ func seed(cfg *config.Config, names []string) error {
 		}
 	}
 	return nil
+}
+
+func acls(cfg *config.Config, names []string) error {
+	for _, name := range names {
+		ctx, err := cfg.Context(name)
+		if err != nil {
+			return err
+		}
+		client, err := kafka.Dial(ctx)
+		if err != nil {
+			fmt.Printf("[%s] cluster unreachable, skipped: %v\n", name, err)
+			continue
+		}
+		admin, err := sarama.NewClusterAdminFromClient(client.Sarama())
+		if err != nil {
+			_ = client.Close()
+			fmt.Printf("[%s] cluster unreachable, skipped: %v\n", name, err)
+			continue
+		}
+		existing, err := admin.ListAcls(sarama.AclFilter{
+			ResourceType:              sarama.AclResourceAny,
+			ResourcePatternTypeFilter: sarama.AclPatternAny,
+			Operation:                 sarama.AclOperationAny,
+			PermissionType:            sarama.AclPermissionAny,
+		})
+		if err != nil {
+			fmt.Printf("[%s] no authorizer on the broker, skipped: %v\n", name, err)
+			_ = admin.Close()
+			continue
+		}
+		existingKeys := make(map[string]struct{}, len(existing))
+		for _, resourceACL := range existing {
+			for _, acl := range resourceACL.Acls {
+				existingKeys[aclKey(resourceACL.Resource, *acl)] = struct{}{}
+			}
+		}
+		for _, mock := range mockACLs {
+			if _, ok := existingKeys[aclKey(mock.resource, mock.acl)]; ok {
+				fmt.Printf("[%s] ACL exists: %s %s %s %s\n", name, mock.resource.ResourceName, mock.acl.Principal, mock.acl.Operation.String(), mock.acl.PermissionType.String())
+				continue
+			}
+			if err := admin.CreateACLs([]*sarama.ResourceAcls{{Resource: mock.resource, Acls: []*sarama.Acl{&mock.acl}}}); err != nil {
+				_ = admin.Close()
+				return fmt.Errorf("acls %s create %s %s: %w", name, mock.resource.ResourceName, mock.acl.Principal, err)
+			}
+			fmt.Printf("[%s] created ACL: %s %s %s %s\n", name, mock.resource.ResourceName, mock.acl.Principal, mock.acl.Operation.String(), mock.acl.PermissionType.String())
+		}
+		if err := admin.Close(); err != nil {
+			return fmt.Errorf("close %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func aclKey(resource sarama.Resource, acl sarama.Acl) string {
+	return strings.Join([]string{
+		resource.ResourceType.String(),
+		resource.ResourceName,
+		resource.ResourcePatternType.String(),
+		acl.Principal,
+		acl.Host,
+		acl.Operation.String(),
+		acl.PermissionType.String(),
+	}, "|")
+}
+
+type mockACL struct {
+	resource sarama.Resource
+	acl      sarama.Acl
+}
+
+var mockACLs = []mockACL{
+	{resource: sarama.Resource{ResourceType: sarama.AclResourceTopic, ResourceName: "orders", ResourcePatternType: sarama.AclPatternLiteral},
+		acl: sarama.Acl{Principal: "User:alice", Host: "*", Operation: sarama.AclOperationWrite, PermissionType: sarama.AclPermissionAllow}},
+	{resource: sarama.Resource{ResourceType: sarama.AclResourceTopic, ResourceName: "orders", ResourcePatternType: sarama.AclPatternLiteral},
+		acl: sarama.Acl{Principal: "User:bob", Host: "*", Operation: sarama.AclOperationRead, PermissionType: sarama.AclPermissionAllow}},
+	{resource: sarama.Resource{ResourceType: sarama.AclResourceTopic, ResourceName: "orders", ResourcePatternType: sarama.AclPatternLiteral},
+		acl: sarama.Acl{Principal: "User:mallory", Host: "*", Operation: sarama.AclOperationRead, PermissionType: sarama.AclPermissionDeny}},
+	{resource: sarama.Resource{ResourceType: sarama.AclResourceTopic, ResourceName: "payments", ResourcePatternType: sarama.AclPatternLiteral},
+		acl: sarama.Acl{Principal: "User:alice", Host: "*", Operation: sarama.AclOperationAll, PermissionType: sarama.AclPermissionAllow}},
+	{resource: sarama.Resource{ResourceType: sarama.AclResourceTopic, ResourceName: "payments", ResourcePatternType: sarama.AclPatternLiteral},
+		acl: sarama.Acl{Principal: "User:bob", Host: "10.0.0.0/8", Operation: sarama.AclOperationRead, PermissionType: sarama.AclPermissionAllow}},
+	{resource: sarama.Resource{ResourceType: sarama.AclResourceTopic, ResourceName: "audit-", ResourcePatternType: sarama.AclPatternPrefixed},
+		acl: sarama.Acl{Principal: "User:auditor", Host: "*", Operation: sarama.AclOperationRead, PermissionType: sarama.AclPermissionAllow}},
+	{resource: sarama.Resource{ResourceType: sarama.AclResourceGroup, ResourceName: "orders-consumers", ResourcePatternType: sarama.AclPatternLiteral},
+		acl: sarama.Acl{Principal: "User:alice", Host: "*", Operation: sarama.AclOperationRead, PermissionType: sarama.AclPermissionAllow}},
+	{resource: sarama.Resource{ResourceType: sarama.AclResourceCluster, ResourceName: "kafka-cluster", ResourcePatternType: sarama.AclPatternLiteral},
+		acl: sarama.Acl{Principal: "User:alice", Host: "*", Operation: sarama.AclOperationIdempotentWrite, PermissionType: sarama.AclPermissionAllow}},
 }
 
 func produce(cfg *config.Config, names []string, interval time.Duration, count int) error {
