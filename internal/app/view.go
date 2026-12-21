@@ -105,6 +105,8 @@ func (m *Model) renderBody(width, height int) string {
 		return m.renderSchemas(session, width, height)
 	case screenSchemaDetails:
 		return m.renderSchemaDetails(session, width, height)
+	case screenACLs:
+		return m.renderACLs(session, width, height)
 	default:
 		return renderPanel("", nil, width, height, borderStyle)
 	}
@@ -145,18 +147,20 @@ func (m *Model) footerHints() string {
 	}
 	switch session.Screen {
 	case screenTopics:
-		return "enter messages · n new · e edit · d delete · i info · s schemas · / filter · r refresh"
+		return "enter messages · n new · e edit · d delete · i info · s schemas · a ACLs · p produce · / filter · r refresh"
 	case screenMessages:
 		if session.Live() {
-			return "space stop live · g newest · enter detail · y copy · / filter · esc back"
+			return "space stop live · g newest · enter detail · y copy · p produce · / filter · esc back"
 		}
-		return "space/l live · PgDn/PgUp ±500 · o offset · t time · b first · g newest · enter · / filter · esc"
+		return "space/l live · PgDn/PgUp ±500 · o offset · t time · b first · g newest · p produce · enter · / filter · esc"
 	case screenTopicDetails:
 		return "j/k scroll · e edit · enter messages · esc back"
 	case screenSchemas:
 		return "enter schema · r refresh · esc back"
 	case screenSchemaDetails:
 		return "j/k scroll · esc back"
+	case screenACLs:
+		return "j/k navigate · / filter · r reload · esc back"
 	default:
 		return "esc back · ctrl+n tab · ctrl+w close · [/] switch · q quit"
 	}
@@ -318,6 +322,52 @@ func (m *Model) renderSchemaDetails(session *Session, width, height int) string 
 	return renderPanel(title, sliceLines(lines, session.DetailScroll, max(1, innerH), innerW), width, height, borderStyle)
 }
 
+func (m *Model) renderACLs(session *Session, width, height int) string {
+	innerW := max(0, width-2)
+	innerH := max(0, height-2)
+	acls := session.visibleACLs()
+	title := fmt.Sprintf("ACLs · %s (%d/%d)", session.ContextName, len(acls), len(session.ACLs))
+	var lines []string
+	if session.Filtering || session.ACLFilter != "" {
+		lines = append(lines, mutedStyle.Render("filter: ")+session.ACLFilter)
+	}
+	principalW := max(14, innerW/4)
+	nameW := max(14, innerW/4)
+	hostW := max(8, min(18, innerW/6))
+	const (
+		permW    = 5
+		opW      = 16
+		typeW    = 11
+		patternW = 8
+	)
+	lines = append(lines, headerStyle.Render(fmt.Sprintf("%-*s %-*s %-*s %-*s %-*s %-*s %s",
+		principalW, "PRINCIPAL", permW, "PERM", opW, "OPERATION", hostW, "HOST", typeW, "TYPE", patternW, "PATTERN", "NAME")))
+	start, end := visibleWindow(session.ACLCursor, len(acls), max(1, innerH-len(lines)))
+	if len(acls) == 0 {
+		if session.Loading {
+			lines = append(lines, mutedStyle.Render("Loading ACLs…"))
+		} else {
+			lines = append(lines, mutedStyle.Render("No ACLs match"))
+		}
+	}
+	for i := start; i < end; i++ {
+		acl := acls[i]
+		row := fmt.Sprintf("%-*s %-*s %-*s %-*s %-*s %-*s %s",
+			principalW, truncate(acl.Principal, principalW),
+			permW, truncate(acl.Permission, permW),
+			opW, truncate(acl.Operation, opW),
+			hostW, truncate(acl.Host, hostW),
+			typeW, truncate(acl.ResourceType, typeW),
+			patternW, truncate(acl.PatternType, patternW),
+			truncate(acl.ResourceName, nameW))
+		if i == session.ACLCursor {
+			row = selectedRow(row, innerW)
+		}
+		lines = append(lines, row)
+	}
+	return renderPanel(title, lines, width, height, borderStyle)
+}
+
 func (m *Model) renderMessageDetail(width, height int) string {
 	innerW := max(0, width-2)
 	innerH := max(0, height-2)
@@ -404,8 +454,11 @@ func (m *Model) renderForm(width, height int) string {
 		return ""
 	}
 	title := "Create topic"
-	if m.form.kind == formEditTopic {
+	switch m.form.kind {
+	case formEditTopic:
 		title = "Edit topic"
+	case formProduce:
+		title = "Produce messages"
 	}
 	modalW := max(4, min(80, width-2))
 	var lines []string
@@ -470,7 +523,7 @@ func (m *Model) renderHelp(width, height int) string {
 }
 
 const helpText = `Global
-  :                 command mode (:context, :ctx, :new, :close, :refresh, :schemas, :tail, :q)
+  :                 command mode (:context, :ctx, :new, :close, :refresh, :schemas, :acls, :tail, :q)
                     :tail [recent|latest|earliest|timestamp <unix_ms>|offset <N>]
   ctrl+n            open context in a new tab
   ctrl+w            close active tab
@@ -487,7 +540,16 @@ Topics
   d                 delete topic with exact-name confirmation
   i                 topic details and effective configs (j/k scroll)
   s                 Schema Registry subjects
+  a                 cluster ACLs (read-only, j/k navigate, / filter)
+  p                 produce test messages into the topic
   r                 refresh
+
+Produce (form)
+  count             1..10000 messages
+  partition         empty = auto by key hash, or a partition number
+  key/value         templates; {{i}} = number from 1, {{ts}} = unix ms, {{uuid}} = random hex
+  headers           k=v pairs, comma separated
+  interval ms       pause between messages (0 = send as fast as possible)
 
 Messages (newest at top; opens in history mode with last 500)
   space / l         toggle live tail (resumes after loaded window)
@@ -499,6 +561,7 @@ Messages (newest at top; opens in history mode with last 500)
   b / g             newest 500 / earliest 500 (r reloads newest 500)
   G                 bottom of loaded messages
   /                 filter loaded key/value
+  p                 produce test messages into this topic
   enter / d         message detail
   y                 copy raw value
 
@@ -506,7 +569,11 @@ Message detail
   f                 cycle auto/raw/json/yaml/xml/base64/hex/schema
   y / Y / x         copy formatted value / raw value / raw key
   w                 save rendered value to a 0600 file
-  j/k, PgUp/PgDn    scroll`
+  j/k, PgUp/PgDn    scroll
+
+ACLs
+  read-only list of cluster ACLs; brokers without an authorizer
+  answer with an error that is shown as-is`
 
 func previewBytes(payload []byte) string {
 	if json.Valid(payload) {

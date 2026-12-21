@@ -26,6 +26,7 @@ const (
 	screenTopicDetails
 	screenSchemas
 	screenSchemaDetails
+	screenACLs
 )
 
 type Session struct {
@@ -57,6 +58,9 @@ type Session struct {
 	Schemas       []string
 	SchemaCursor  int
 	SchemaDetail  *sr.SubjectSchema
+	ACLs          []kafka.ACL
+	ACLCursor     int
+	ACLFilter     string
 	Status        string
 	Err           error
 	Loading       bool
@@ -246,6 +250,23 @@ func (s *Session) visibleTopics() []kafka.TopicInfo {
 	for _, topic := range s.Topics {
 		if strings.Contains(strings.ToLower(topic.Name), query) {
 			result = append(result, topic)
+		}
+	}
+	return result
+}
+
+func (s *Session) visibleACLs() []kafka.ACL {
+	if s.ACLFilter == "" {
+		return s.ACLs
+	}
+	query := strings.ToLower(s.ACLFilter)
+	result := make([]kafka.ACL, 0, len(s.ACLs))
+	for _, acl := range s.ACLs {
+		if strings.Contains(strings.ToLower(acl.Principal), query) ||
+			strings.Contains(strings.ToLower(acl.ResourceName), query) ||
+			strings.Contains(strings.ToLower(acl.Host), query) ||
+			strings.Contains(strings.ToLower(acl.Operation), query) {
+			result = append(result, acl)
 		}
 	}
 	return result

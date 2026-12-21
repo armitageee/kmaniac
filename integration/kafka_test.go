@@ -215,3 +215,64 @@ func TestKafkaCRUDAndLiveRead(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestKafkaProduceAndACLs(t *testing.T) {
+	ctx := config.Context{Brokers: []string{"localhost:19092"}, ClientID: "kmaniac-produce"}
+	service, err := kafka.NewService(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+
+	name := fmt.Sprintf("kmaniac-produce-%d", time.Now().UnixNano())
+	topic := kafka.TopicInfo{Name: name, Partitions: 3, ReplicationFactor: 1}
+	if err := service.CreateTopic(context.Background(), topic, nil); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = service.DeleteTopic(context.Background(), name) }()
+
+	partition := int32(1)
+	messages := []kafka.OutboundMessage{
+		{Key: []byte("key-1"), Value: []byte(`{"n":1}`), Headers: []kafka.Header{{Key: "origin", Value: []byte("kmaniac")}}},
+		{Key: []byte("key-2"), Value: []byte(`{"n":2}`), Headers: []kafka.Header{{Key: "origin", Value: []byte("kmaniac")}}},
+	}
+	sent, err := service.Produce(context.Background(), name, &partition, 0, messages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent != 2 {
+		t.Fatalf("sent = %d, want 2", sent)
+	}
+
+	recent, err := service.FetchRecent(context.Background(), name, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recent.Records) != 2 {
+		t.Fatalf("records = %d, want 2", len(recent.Records))
+	}
+	for _, record := range recent.Records {
+		if record.Partition != 1 {
+			t.Fatalf("record landed in partition %d, want 1 (manual)", record.Partition)
+		}
+		if string(record.Headers["origin"]) != "kmaniac" {
+			t.Fatalf("header origin = %q", record.Headers["origin"])
+		}
+	}
+
+	// Brokers without an authorizer answer DescribeAcls with an error; the
+	// service must surface it instead of panicking, and return a sorted list
+	// when an authorizer is present.
+	acls, err := service.ListACLs(context.Background())
+	if err != nil {
+		t.Logf("ListACLs returned expected error on cluster without authorizer: %v", err)
+		return
+	}
+	t.Logf("ListACLs returned %d ACLs", len(acls))
+	for i := 1; i < len(acls); i++ {
+		if acls[i-1].ResourceType > acls[i].ResourceType ||
+			(acls[i-1].ResourceType == acls[i].ResourceType && acls[i-1].ResourceName > acls[i].ResourceName) {
+			t.Fatalf("ACLs not sorted: %+v before %+v", acls[i-1], acls[i])
+		}
+	}
+}

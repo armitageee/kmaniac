@@ -1,9 +1,13 @@
 package app
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -15,6 +19,7 @@ type formKind uint8
 const (
 	formCreateTopic formKind = iota
 	formEditTopic
+	formProduce
 )
 
 type formField struct {
@@ -52,6 +57,21 @@ func newEditTopicForm(details kafka.TopicDetails) *Form {
 	}
 }
 
+func newProduceForm(topic string) *Form {
+	return &Form{
+		kind: formProduce,
+		fields: []formField{
+			{label: "Topic", key: "topic", value: topic},
+			{label: "Count", key: "count", value: "1"},
+			{label: "Partition (empty = auto)", key: "partition"},
+			{label: "Key (empty = none; {{i}} {{ts}} {{uuid}})", key: "key"},
+			{label: "Value ({{i}} {{ts}} {{uuid}})", key: "value", value: `{"i": {{i}}, "ts": {{ts}}}`},
+			{label: "Headers (k=v, ...)", key: "headers"},
+			{label: "Interval ms (0 = flood)", key: "interval", value: "0"},
+		},
+	}
+}
+
 func (f *Form) HandleKey(msg tea.KeyPressMsg) {
 	switch msg.String() {
 	case "tab", "down":
@@ -72,9 +92,13 @@ func (f *Form) HandleKey(msg tea.KeyPressMsg) {
 }
 
 func (f *Form) value(key string) string {
+	return strings.TrimSpace(f.rawValue(key))
+}
+
+func (f *Form) rawValue(key string) string {
 	for _, field := range f.fields {
 		if field.key == key {
-			return strings.TrimSpace(field.value)
+			return field.value
 		}
 	}
 	return ""
@@ -118,6 +142,95 @@ func (f *Form) editSpec() (int32, map[string]string, error) {
 		return 0, nil, fmt.Errorf("config key is required when setting a value")
 	}
 	return int32(partitions), map[string]string{key: value}, nil
+}
+
+const maxProduceCount = 10000
+
+type produceSpec struct {
+	topic     string
+	partition *int32
+	count     int
+	interval  time.Duration
+	keyTmpl   string
+	valueTmpl string
+	headers   []kafka.Header
+}
+
+func (f *Form) produceSpec() (produceSpec, error) {
+	var spec produceSpec
+	spec.topic = f.value("topic")
+	if spec.topic == "" {
+		return spec, fmt.Errorf("topic is required")
+	}
+	count, err := strconv.Atoi(f.value("count"))
+	if err != nil || count < 1 || count > maxProduceCount {
+		return spec, fmt.Errorf("count must be an integer between 1 and %d", maxProduceCount)
+	}
+	spec.count = count
+	partitionInput := f.value("partition")
+	if partitionInput != "" {
+		partition, err := strconv.ParseInt(partitionInput, 10, 32)
+		if err != nil || partition < 0 {
+			return spec, fmt.Errorf("partition must be a non-negative integer or empty for auto")
+		}
+		partitionCopy := int32(partition)
+		spec.partition = &partitionCopy
+	}
+	intervalMS, err := strconv.Atoi(f.value("interval"))
+	if err != nil || intervalMS < 0 || intervalMS > 60000 {
+		return spec, fmt.Errorf("interval must be an integer between 0 and 60000 ms")
+	}
+	spec.interval = time.Duration(intervalMS) * time.Millisecond
+	spec.keyTmpl = f.value("key")
+	spec.valueTmpl = f.rawValue("value")
+	headerPairs, err := parseConfigs(f.value("headers"))
+	if err != nil {
+		return spec, err
+	}
+	keys := make([]string, 0, len(headerPairs))
+	for key := range headerPairs {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		spec.headers = append(spec.headers, kafka.Header{Key: key, Value: []byte(headerPairs[key])})
+	}
+	return spec, nil
+}
+
+func (spec produceSpec) messages() []kafka.OutboundMessage {
+	messages := make([]kafka.OutboundMessage, 0, spec.count)
+	for i := 0; i < spec.count; i++ {
+		now := time.Now()
+		message := kafka.OutboundMessage{
+			Value:   []byte(renderProduceTemplate(spec.valueTmpl, i, now, newProduceID())),
+			Headers: spec.headers,
+		}
+		if spec.keyTmpl != "" {
+			message.Key = []byte(renderProduceTemplate(spec.keyTmpl, i, now, newProduceID()))
+		}
+		messages = append(messages, message)
+	}
+	return messages
+}
+
+func renderProduceTemplate(tmpl string, index int, now time.Time, id string) string {
+	if !strings.Contains(tmpl, "{{") {
+		return tmpl
+	}
+	return strings.NewReplacer(
+		"{{i}}", strconv.Itoa(index+1),
+		"{{ts}}", strconv.FormatInt(now.UnixMilli(), 10),
+		"{{uuid}}", id,
+	).Replace(tmpl)
+}
+
+func newProduceID() string {
+	var buf [16]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 10)
+	}
+	return hex.EncodeToString(buf[:])
 }
 
 func parseConfigs(input string) (map[string]string, error) {

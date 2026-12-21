@@ -112,6 +112,19 @@ type schemaDetailLoadedMsg struct {
 	err       error
 }
 
+type aclsLoadedMsg struct {
+	sessionID int
+	acls      []kafka.ACL
+	err       error
+}
+
+type produceDoneMsg struct {
+	sessionID int
+	topic     string
+	sent      int
+	err       error
+}
+
 func openSessionCmd(cfg *config.Config, contextName string, id int) tea.Cmd {
 	return func() tea.Msg {
 		session, err := buildSession(cfg, contextName, id)
@@ -296,5 +309,31 @@ func loadSchemaDetailCmd(session *Session, subject string) tea.Cmd {
 		defer cancel()
 		schema, err := session.SR.SubjectLatest(ctx, subject)
 		return schemaDetailLoadedMsg{sessionID: session.ID, schema: schema, err: err}
+	}
+}
+
+func loadACLsCmd(session *Session) tea.Cmd {
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		acls, err := session.Service.ListACLs(ctx)
+		return aclsLoadedMsg{sessionID: session.ID, acls: acls, err: err}
+	}
+}
+
+func produceCmd(session *Session, topic string, partition *int32, messages []kafka.OutboundMessage, interval time.Duration) tea.Cmd {
+	sessionID := session.ID
+	service := session.Service
+	timeout := 60*time.Second + interval*time.Duration(len(messages))
+	return func() tea.Msg {
+		msg := produceDoneMsg{sessionID: sessionID, topic: topic}
+		if service == nil {
+			msg.err = fmt.Errorf("kafka service is not initialized")
+			return msg
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		msg.sent, msg.err = service.Produce(ctx, topic, partition, interval, messages)
+		return msg
 	}
 }

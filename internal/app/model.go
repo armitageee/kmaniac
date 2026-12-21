@@ -277,6 +277,29 @@ func (m *Model) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		return m, nil
+	case aclsLoadedMsg:
+		if session := m.manager.ByID(msg.sessionID); session != nil {
+			session.Loading = false
+			if msg.err != nil {
+				session.Err = msg.err
+			} else {
+				session.Err = nil
+				session.ACLs = msg.acls
+				clampCursor(&session.ACLCursor, len(session.visibleACLs()))
+			}
+		}
+		return m, nil
+	case produceDoneMsg:
+		if session := m.manager.ByID(msg.sessionID); session != nil {
+			session.Loading = false
+			if msg.err != nil {
+				session.Err = msg.err
+			} else {
+				session.Err = nil
+				session.Status = fmt.Sprintf("Produced %d messages to %s", msg.sent, msg.topic)
+			}
+		}
+		return m, nil
 	case tea.KeyPressMsg:
 		return m.handleKey(msg)
 	}
@@ -382,6 +405,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case "down", "j":
 			session.DetailScroll++
 		}
+	case screenACLs:
+		return m.handleACLsKey(session, msg)
 	}
 	return m, nil
 }
@@ -426,6 +451,12 @@ func (m *Model) handleTopicsKey(session *Session, msg tea.KeyPressMsg) (tea.Mode
 		}
 	case "s":
 		return m.openSchemas(session)
+	case "a":
+		return m.openACLs(session)
+	case "p":
+		if topic, ok := session.selectedTopic(); ok {
+			return m.openProduceForm(session, topic.Name)
+		}
 	}
 	return m, nil
 }
@@ -504,6 +535,8 @@ func (m *Model) handleMessagesKey(session *Session, msg tea.KeyPressMsg) (tea.Mo
 		session.Loading = true
 		session.Err = nil
 		return m, startStreamCmd(session, spec)
+	case "p":
+		return m.openProduceForm(session, session.SelectedTopic)
 	case "enter", "d":
 		if record, ok := session.selectedMessage(); ok {
 			m.mode = modeDetail
@@ -532,6 +565,23 @@ func (m *Model) handleSchemasKey(session *Session, msg tea.KeyPressMsg) (tea.Mod
 			session.Loading = true
 			return m, loadSchemaDetailCmd(session, session.Schemas[session.SchemaCursor])
 		}
+	}
+	return m, nil
+}
+
+func (m *Model) handleACLsKey(session *Session, msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	acls := session.visibleACLs()
+	switch msg.String() {
+	case "up", "k":
+		moveCursor(&session.ACLCursor, -1, len(acls))
+	case "down", "j":
+		moveCursor(&session.ACLCursor, 1, len(acls))
+	case "r":
+		session.Loading = true
+		return m, loadACLsCmd(session)
+	case "/":
+		session.Filtering = true
+		session.FilterTarget = "acls"
 	}
 	return m, nil
 }
@@ -769,6 +819,18 @@ func (m *Model) handleFormKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		session.Loading = true
 		return m, createTopicCmd(session, info, configs)
 	}
+	if m.form.kind == formProduce {
+		spec, err := m.form.produceSpec()
+		if err != nil {
+			m.status = err.Error()
+			return m, nil
+		}
+		m.mode = modeNormal
+		m.form = nil
+		session.Loading = true
+		session.Err = nil
+		return m, produceCmd(session, spec.topic, spec.partition, spec.messages(), spec.interval)
+	}
 	partitions, changes, err := m.form.editSpec()
 	if err != nil {
 		m.status = err.Error()
@@ -846,9 +908,14 @@ func (m *Model) handleDeleteKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) handleFilterKey(session *Session, msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
-	target := &session.TopicFilter
-	if session.FilterTarget == "messages" {
+	var target *string
+	switch session.FilterTarget {
+	case "messages":
 		target = &session.MessageFilter
+	case "acls":
+		target = &session.ACLFilter
+	default:
+		target = &session.TopicFilter
 	}
 	switch msg.String() {
 	case "esc":
@@ -868,6 +935,7 @@ func (m *Model) handleFilterKey(session *Session, msg tea.KeyPressMsg) (tea.Mode
 	}
 	clampCursor(&session.TopicCursor, len(session.visibleTopics()))
 	clampCursor(&session.MessageCursor, session.messageCount())
+	clampCursor(&session.ACLCursor, len(session.visibleACLs()))
 	return m, nil
 }
 
@@ -903,6 +971,10 @@ func (m *Model) executeCommand(command string) (tea.Model, tea.Cmd) {
 	case "schemas":
 		if session := m.manager.Active(); session != nil {
 			return m.openSchemas(session)
+		}
+	case "acls":
+		if session := m.manager.Active(); session != nil {
+			return m.openACLs(session)
 		}
 	case "help":
 		m.mode = modeHelp
@@ -965,7 +1037,7 @@ func (m *Model) handleEscape() (tea.Model, tea.Cmd) {
 			session.Stream = nil
 		}
 		session.Screen = screenTopics
-	case screenTopicDetails, screenSchemas:
+	case screenTopicDetails, screenSchemas, screenACLs:
 		session.Screen = screenTopics
 	case screenSchemaDetails:
 		session.Screen = screenSchemas
@@ -1000,6 +1072,26 @@ func (m *Model) openSchemas(session *Session) (tea.Model, tea.Cmd) {
 	session.Screen = screenSchemas
 	session.Loading = true
 	return m, loadSchemasCmd(session)
+}
+
+func (m *Model) openACLs(session *Session) (tea.Model, tea.Cmd) {
+	session.Screen = screenACLs
+	session.ACLCursor = 0
+	session.ACLFilter = ""
+	session.Loading = true
+	session.Err = nil
+	return m, loadACLsCmd(session)
+}
+
+func (m *Model) openProduceForm(session *Session, topic string) (tea.Model, tea.Cmd) {
+	if topic == "" {
+		m.status = "Select a topic first"
+		return m, nil
+	}
+	m.form = newProduceForm(topic)
+	m.formSessionID = session.ID
+	m.mode = modeForm
+	return m, nil
 }
 
 func (m *Model) requestDetail(session *Session, record decode.Record, format decode.Format) tea.Cmd {
