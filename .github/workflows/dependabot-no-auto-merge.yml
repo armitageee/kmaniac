@@ -1,0 +1,21 @@
+name: dependabot-no-auto-merge
+
+on:
+  pull_request:
+    types: [opened, reopened, auto_merge_enabled]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  disable-auto-merge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      # Dependabot never auto-merges by itself; this guard flips auto-merge
+      # back off whenever it gets enabled on a Dependabot PR.
+      - run: gh pr merge --disable-auto "$PR_URL"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
