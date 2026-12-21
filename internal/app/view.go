@@ -31,7 +31,14 @@ var (
 	activeBorderStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("141"))
 	activeTabStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("230")).Background(lipgloss.Color("60")).Bold(true)
 	inactiveTabStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
+	caretStyle        = lipgloss.NewStyle().Foreground(lipgloss.Color("141")).Bold(true)
 )
+
+// withCaret marks the text cursor position in editable one-line inputs;
+// form fields only edit at the end, so the caret always sits after the text.
+func withCaret(text string) string {
+	return text + caretStyle.Render("█")
+}
 
 func (m *Model) View() tea.View {
 	width := m.width
@@ -115,7 +122,7 @@ func (m *Model) renderBody(width, height int) string {
 func (m *Model) renderFooter(width int) string {
 	var statusLine, hint string
 	if m.mode == modeCommand {
-		statusLine = accentStyle.Render(":") + m.input
+		statusLine = accentStyle.Render(":") + withCaret(m.input)
 		hint = "enter run · esc cancel · :context <name> · :ctx · :tail [recent|latest|earliest|offset N|timestamp ms]"
 	} else {
 		hint = m.footerHints()
@@ -434,7 +441,7 @@ func (m *Model) renderPicker(width, height int) string {
 	modalInnerW := modalW - 2
 	maxRows := max(1, height-8)
 	start, end := visibleWindow(m.pickerCursor, len(names), maxRows)
-	lines := []string{mutedStyle.Render("filter: ") + m.pickerFilter, ""}
+	lines := []string{mutedStyle.Render("filter: ") + withCaret(m.pickerFilter), ""}
 	for i := start; i < end; i++ {
 		if i == m.pickerCursor {
 			lines = append(lines, selectedRow("> "+names[i], modalInnerW))
@@ -464,10 +471,12 @@ func (m *Model) renderForm(width, height int) string {
 	var lines []string
 	for i, field := range m.form.fields {
 		prefix := "  "
+		value := field.value
 		if i == m.form.cursor {
 			prefix = "> "
+			value = withCaret(value)
 		}
-		lines = append(lines, prefix+field.label+": "+field.value)
+		lines = append(lines, prefix+field.label+": "+value)
 	}
 	lines = append(lines, "", mutedStyle.Render("tab next · enter submit · esc cancel"))
 	lines = limitLines(lines, max(1, height-2))
@@ -491,7 +500,7 @@ func (m *Model) renderDelete(width, height int) string {
 		errorStyle.Render("Delete topic ") + m.deleteTopic + "?",
 		"",
 		"Type the exact name:",
-		"> " + m.input,
+		withCaret("> " + m.input),
 		"",
 		mutedStyle.Render("enter confirm · esc cancel"),
 	}
@@ -509,7 +518,7 @@ func (m *Model) renderPrompt(width, height int) string {
 	}
 	lines := []string{
 		mutedStyle.Render(label),
-		"> " + m.input,
+		withCaret("> " + m.input),
 		"",
 		mutedStyle.Render("enter jump · esc cancel"),
 	}
