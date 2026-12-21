@@ -23,6 +23,11 @@ lint:
 build:
     CGO_ENABLED=0 go build -o kmaniac ./cmd/kmaniac
 
+# Install the binary to ~/.local/bin (version = current commit)
+install:
+    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(git rev-parse --short HEAD)" -o "{{ home_directory() }}/.local/bin/kmaniac" ./cmd/kmaniac
+    @kmaniac version
+
 # Run unit tests, race detector, vet and build
 validate: test race vet build
 
