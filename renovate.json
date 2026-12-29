@@ -6,6 +6,8 @@
     ":label(dependencies)"
   ],
   "dependencyDashboard": true,
+  "dependencyDashboardApproval": true,
+  "gitAuthor": "kmaniac-renovate <124672278+armitageee@users.noreply.github.com>",
   "osvVulnerabilityAlerts": true,
   "prHourlyLimit": 4,
   "prConcurrentLimit": 5,
