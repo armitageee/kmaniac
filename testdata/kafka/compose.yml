@@ -1,6 +1,6 @@
 services:
   kafka:
-    image: apache/kafka:3.9.1
+    image: apache/kafka:3.9.2
     ports:
       - "19092:9092"
     environment:

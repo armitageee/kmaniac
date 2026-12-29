@@ -2,7 +2,7 @@ name: kmaniac-simulation
 
 services:
   kafka-plain:
-    image: apache/kafka:3.9.1
+    image: apache/kafka:3.9.2
     ports:
       - "19092:9092"
     environment:
@@ -28,7 +28,7 @@ services:
       start_period: 10s
 
   kafka-scram:
-    image: apache/kafka:3.9.1
+    image: apache/kafka:3.9.2
     ports:
       - "19093:9094"
     environment:
