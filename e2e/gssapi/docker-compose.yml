@@ -20,7 +20,7 @@ services:
       retries: 60
 
   kafka:
-    image: apache/kafka:4.1.0
+    image: apache/kafka:4.4.0
     hostname: kafka.example.test
     networks:
       e2e:
