@@ -5,7 +5,7 @@
     ":timezone(Europe/Moscow)",
     ":label(dependencies)"
   ],
-  "dependencyDashboard": true,
+  "dependencyDashboard": {"enabled": true},
   "dependencyDashboardApproval": true,
   "gitAuthor": "kmaniac-renovate <124672278+armitageee@users.noreply.github.com>",
   "osvVulnerabilityAlerts": true,
